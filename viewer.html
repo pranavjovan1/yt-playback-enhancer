@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101322">
+  <meta name="description" content="View the source code for YouTube Playback Enhancer v2.3.">
+  <title>Source Code · YouTube Playback Enhancer</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; padding: 24px;
+      background: #101322; color: #edf1ff;
+      font-family: Inter, system-ui, -apple-system, Segoe UI, sans-serif;
+    }
+    main { width: min(1100px, 100%); margin: 0 auto; }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      flex-wrap: wrap; gap: 16px; margin-bottom: 20px;
+    }
+    h1 { margin: 0; font-size: clamp(21px, 4vw, 30px); }
+    .sub { color: #aeb7cc; margin: 8px 0 0; font-size: 14px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 9px; }
+    a, button {
+      display: inline-flex; align-items: center; justify-content: center;
+      border: 1px solid #39435f; border-radius: 8px; padding: 10px 14px;
+      background: #222b43; color: #f5f7ff; font: inherit;
+      font-size: 13px; font-weight: 650; text-decoration: none; cursor: pointer;
+    }
+    .primary { background: #3867ed; border-color: #3867ed; }
+    a:hover, button:hover { filter: brightness(1.12); }
+    .toolbar {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; padding: 12px 15px; border: 1px solid #303a55;
+      border-bottom: 0; border-radius: 12px 12px 0 0; background: #191f31;
+      color: #aeb7cc; font-size: 12px;
+    }
+    .code-wrap {
+      overflow: auto; max-height: calc(100vh - 220px); min-height: 300px;
+      border: 1px solid #303a55; border-radius: 0 0 12px 12px;
+      background: #0b0f1b;
+    }
+    pre { margin: 0; padding: 20px; tab-size: 2; }
+    code {
+      color: #dce5ff; font: 13px/1.65 ui-monospace, SFMono-Regular, Consolas, monospace;
+      white-space: pre; overflow-wrap: normal;
+    }
+    #message { color: #f0b7a8; padding: 18px; }
+    @media (max-width: 600px) {
+      body { padding: 16px; }
+      header { align-items: flex-start; }
+      .actions { width: 100%; }
+      .actions a { flex: 1; }
+      pre { padding: 14px; }
+      code { font-size: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <h1>YouTube Playback Enhancer</h1>
+        <p class="sub">Version 2.3 · JavaScript source</p>
+      </div>
+      <nav class="actions" aria-label="Source actions">
+        <a href="./index.html">Home</a>
+        <a class="primary" href="./YT-enhancer-v2.3.js" download="YT-enhancer-v2.3.js">Download</a>
+        <button id="copyButton" type="button" disabled>Copy code</button>
+      </nav>
+    </header>
+
+    <section aria-label="JavaScript source viewer">
+      <div class="toolbar">
+        <span>YT-enhancer-v2.3.js</span>
+        <span id="lineCount">Loading source…</span>
+      </div>
+      <div class="code-wrap">
+        <pre><code id="source"><span id="message">Loading JavaScript source…</span></code></pre>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (() => {
+      const sourceElement = document.getElementById("source");
+      const copyButton = document.getElementById("copyButton");
+      const lineCount = document.getElementById("lineCount");
+      let sourceText = "";
+
+      fetch("./YT-enhancer-v2.3.js", { cache: "no-cache" })
+        .then(response => {
+          if (!response.ok) throw new Error("HTTP " + response.status);
+          return response.text();
+        })
+        .then(source => {
+          sourceText = source;
+          sourceElement.textContent = source;
+          lineCount.textContent = source.split("\n").length + " lines";
+          copyButton.disabled = false;
+        })
+        .catch(error => {
+          sourceElement.textContent =
+            "Unable to load the source file (" + error.message + ").\n\n" +
+            "Check that YT-enhancer-v2.3.js is deployed beside this page.";
+          lineCount.textContent = "Source unavailable";
+        });
+
+      copyButton.addEventListener("click", async () => {
+        if (!sourceText) return;
+        try {
+          await navigator.clipboard.writeText(sourceText);
+          copyButton.textContent = "Copied!";
+          setTimeout(() => { copyButton.textContent = "Copy code"; }, 1600);
+        } catch {
+          copyButton.textContent = "Copy unavailable";
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
