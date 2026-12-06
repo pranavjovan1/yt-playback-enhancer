@@ -174,6 +174,9 @@ export default {
 
     if (url.pathname === "/api/auth/google/start") {
       if (request.method !== "POST") return json({ok:false,error:"Method not allowed"},405);
+      if (!env.GOOGLE_SETUP_SECRET || request.headers.get("authorization") !== "Bearer " + env.GOOGLE_SETUP_SECRET) {
+        return json({ok:false,error:"Unauthorized"},401);
+      }
       if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !env.GOOGLE_TOKEN_ENCRYPTION_KEY) {
         return json({ok:false,error:"Google OAuth configuration is not ready."},503);
       }
