@@ -117,6 +117,91 @@ export default {
       });
     }
 
+
+    // Google Drive OAuth: state + PKCE protect the authorization flow.
+    if (url.pathname === "/api/auth/google/callback") {
+      if (request.method !== "GET") return json({ok:false,error:"Method not allowed"},405);
+      const code = url.searchParams.get("code");
+      const state = url.searchParams.get("state");
+      const oauthError = url.searchParams.get("error");
+      if (oauthError) return new Response("Google authorization was not completed. You may close this page.",{status:400,headers:{"content-type":"text/plain; charset=utf-8","cache-control":"no-store"}});
+      if (!code || !state || state.length > 256) return new Response("Invalid authorization response.",{status:400});
+      try {
+        const pending = await env.DB.prepare(
+          "SELECT state,verifier,expires_at FROM google_oauth_states WHERE state=?1"
+        ).bind(state).first();
+        if (!pending || Date.parse(pending.expires_at) <= Date.now()) {
+          if (pending) await env.DB.prepare("DELETE FROM google_oauth_states WHERE state=?1").bind(state).run();
+          return new Response("Authorization session expired or invalid. Restart from Fileit.",{status:400});
+        }
+        await env.DB.prepare("DELETE FROM google_oauth_states WHERE state=?1").bind(state).run();
+        if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !env.GOOGLE_TOKEN_ENCRYPTION_KEY) {
+          return new Response("Fileit Google Drive setup is not finished. No credentials were stored.",{status:503});
+        }
+        const redirectUri = url.origin + "/api/auth/google/callback";
+        const tokenResponse = await fetch("https://oauth2.googleapis.com/token",{
+          method:"POST",
+          headers:{"content-type":"application/x-www-form-urlencoded"},
+          body:new URLSearchParams({
+            code,client_id:env.GOOGLE_CLIENT_ID,client_secret:env.GOOGLE_CLIENT_SECRET,
+            redirect_uri:redirectUri,grant_type:"authorization_code",code_verifier:pending.verifier
+          })
+        });
+        const tokenData = await tokenResponse.json();
+        if (!tokenResponse.ok || !tokenData.refresh_token) {
+          console.error("Google OAuth token exchange failed:",tokenResponse.status,tokenData.error || "refresh token unavailable");
+          return new Response("Google authorization could not be completed. Return to Fileit and retry consent.",{status:502});
+        }
+        const keyBytes = Uint8Array.from(atob(env.GOOGLE_TOKEN_ENCRYPTION_KEY),c=>c.charCodeAt(0));
+        if (keyBytes.length !== 32) return new Response("Fileit token encryption configuration is invalid.",{status:503});
+        const cryptoKey = await crypto.subtle.importKey("raw",keyBytes,{name:"AES-GCM"},false,["encrypt"]);
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const encrypted = await crypto.subtle.encrypt({name:"AES-GCM",iv},cryptoKey,new TextEncoder().encode(tokenData.refresh_token));
+        const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)));
+        await env.DB.prepare(
+          "INSERT INTO google_drive_credentials (id,encrypted_refresh_token,iv,created_at,updated_at) " +
+          "VALUES ('primary',?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now')) " +
+          "ON CONFLICT(id) DO UPDATE SET encrypted_refresh_token=excluded.encrypted_refresh_token,iv=excluded.iv,updated_at=excluded.updated_at"
+        ).bind(b64(encrypted),b64(iv)).run();
+        return new Response("Google Drive authorization completed. You may return to Fileit.",{
+          headers:{"content-type":"text/plain; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}
+        });
+      } catch (error) {
+        console.error("Google OAuth callback failed:",error);
+        return new Response("Fileit could not complete Google authorization. Please retry later.",{status:500});
+      }
+    }
+
+    if (url.pathname === "/api/auth/google/start") {
+      if (request.method !== "POST") return json({ok:false,error:"Method not allowed"},405);
+      if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !env.GOOGLE_TOKEN_ENCRYPTION_KEY) {
+        return json({ok:false,error:"Google OAuth configuration is not ready."},503);
+      }
+      try {
+        const stateBytes = crypto.getRandomValues(new Uint8Array(32));
+        const verifierBytes = crypto.getRandomValues(new Uint8Array(32));
+        const toB64Url = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+        const state = toB64Url(stateBytes);
+        const verifier = toB64Url(verifierBytes);
+        const challengeDigest = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(verifier));
+        const challenge = toB64Url(new Uint8Array(challengeDigest));
+        await env.DB.prepare("DELETE FROM google_oauth_states WHERE expires_at < ?1").bind(new Date().toISOString()).run();
+        await env.DB.prepare(
+          "INSERT INTO google_oauth_states (state,verifier,expires_at) VALUES (?1,?2,?3)"
+        ).bind(state,verifier,new Date(Date.now()+10*60*1000).toISOString()).run();
+        const auth = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+        auth.search = new URLSearchParams({
+          client_id:env.GOOGLE_CLIENT_ID,redirect_uri:url.origin+"/api/auth/google/callback",
+          response_type:"code",scope:"https://www.googleapis.com/auth/drive.file",
+          access_type:"offline",prompt:"consent",state,code_challenge:challenge,code_challenge_method:"S256"
+        }).toString();
+        return json({ok:true,authorizationUrl:auth.toString()});
+      } catch (error) {
+        console.error("Google OAuth start failed:",error);
+        return json({ok:false,error:"Could not start Google authorization."},500);
+      }
+    }
+
     if (url.pathname === "/api/health") {
       if (request.method !== "GET") return json({ok:false,error:"Method not allowed"},405);
       try {
