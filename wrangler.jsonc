@@ -2,7 +2,7 @@
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "fileit",
   "main": "worker.js",
-  "compatibility_date": "2026-12-07",
+  "compatibility_date": "2026-12-01",
   "assets": {
     "directory": ".",
     "binding": "ASSETS",
