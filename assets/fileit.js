@@ -1,0 +1,21 @@
+(() => {
+"use strict";
+const RAW="https://raw.githubusercontent.com/pranavjovan1/yt-playback-enhancer/main/";
+const files=[
+{name:"YT-enhancer-v2.3.js",type:"JavaScript",format:"JS",size:18427,url:RAW+"YT-enhancer-v2.3.js",preview:"code"},
+{name:"english_video_playlist_updated.m3u",type:"Playlist",format:"M3U",size:5842,url:RAW+"english_video_playlist_updated.m3u",preview:"playlist"}
+];
+const grid=document.getElementById("fileGrid");if(!grid)return;
+const search=document.getElementById("searchInput"),filter=document.getElementById("typeFilter"),sort=document.getElementById("sortSelect"),count=document.getElementById("resultCount");
+const modal=document.getElementById("previewModal"),modalTitle=document.getElementById("modalTitle"),modalBody=document.getElementById("modalBody");let listMode=false;
+const bytes=n=>n<1024?n+" B":(n/1024).toFixed(1)+" KB";
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function render(){let rows=files.filter(f=>(f.name+" "+f.type).toLowerCase().includes(search.value.trim().toLowerCase())&&(filter.value==="all"||f.format===filter.value));if(sort.value==="name")rows.sort((a,b)=>a.name.localeCompare(b.name));count.textContent=rows.length+" "+(rows.length===1?"file":"files");grid.classList.toggle("list",listMode);grid.innerHTML=rows.length?rows.map(f=>'<article class="filecard"><div class="fileicon">'+f.format+'</div><div class="fileinfo"><div class="filename">'+esc(f.name)+'</div><div class="filemeta"><span>'+f.type+'</span><span>·</span><span>'+bytes(f.size)+'</span></div></div><div class="fileactions"><button class="btn smallbtn primary" data-preview="'+esc(f.name)+'">Preview</button><a class="btn smallbtn" href="'+f.url+'" download="'+esc(f.name)+'">Download</a></div></article>').join(""):'<div class="empty">No files match your search. Try another name or file type.</div>';}
+async function preview(name){const f=files.find(x=>x.name===name);if(!f)return;modalTitle.textContent=f.name;modalBody.textContent="Loading preview…";modal.classList.add("open");document.body.style.overflow="hidden";try{const res=await fetch(f.url);if(!res.ok)throw Error("Could not load file ("+res.status+").");const text=await res.text();if(f.preview==="code"){const pre=document.createElement("pre");pre.className="previewcode";pre.textContent=text;modalBody.replaceChildren(pre);}else{let title="Untitled entry",entries=[];text.split(/\\r?\\n/).forEach(line=>{const s=line.trim();if(!s)return;if(s.startsWith("#EXTINF:"))title=s.slice(s.indexOf(",")+1).trim()||"Untitled entry";else if(!s.startsWith("#")){entries.push({title,url:s});title="Untitled entry";}});modalBody.innerHTML=entries.length?entries.map((e,i)=>'<div class="playlistitem"><strong>'+ (i+1)+'. '+esc(e.title)+'</strong><a href="'+esc(e.url)+'" target="_blank" rel="noopener noreferrer">'+esc(e.url)+'</a></div>').join(""):'<p class="notice">No media entries were found.</p>';const note=document.createElement("p");note.className="notice";note.textContent=entries.length+" playlist entries. The preview lists external stream links without automatically playing them.";modalBody.append(note);}}catch(err){modalBody.textContent=err.message+" You can still download the original file.";}}
+grid.addEventListener("click",e=>{const b=e.target.closest("[data-preview]");if(b)preview(b.dataset.preview);});
+[search,filter,sort].forEach(el=>el.addEventListener(el===search?"input":"change",render));
+document.getElementById("gridView").addEventListener("click",()=>{listMode=false;document.getElementById("gridView").classList.add("active");document.getElementById("listView").classList.remove("active");render();});
+document.getElementById("listView").addEventListener("click",()=>{listMode=true;document.getElementById("listView").classList.add("active");document.getElementById("gridView").classList.remove("active");render();});
+document.getElementById("closePreview").addEventListener("click",close);modal.addEventListener("click",e=>{if(e.target===modal)close();});document.addEventListener("keydown",e=>{if(e.key==="Escape")close();});
+function close(){modal.classList.remove("open");document.body.style.overflow="";}render();
+})();
