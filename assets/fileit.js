@@ -1,199 +1,27 @@
 (() => {
 "use strict";
-
-const RAW = "https://raw.githubusercontent.com/pranavjovan1/yt-playback-enhancer/main/";
-const initialFiles = [
-  { id:"github:YT-enhancer-v2.3.js", name:"YT-enhancer-v2.3.js", format:"JS", size:18417, downloadUrl:RAW+"YT-enhancer-v2.3.js" },
-  { id:"github:english_video_playlist_updated.m3u", name:"english_video_playlist_updated.m3u", format:"M3U", size:5842, downloadUrl:RAW+"english_video_playlist_updated.m3u" }
-];
-let files = initialFiles;
-let listMode = false;
-
-const grid = document.getElementById("fileGrid");
-if (!grid) return;
-
-const search = document.getElementById("searchInput");
-const filter = document.getElementById("typeFilter");
-const sort = document.getElementById("sortSelect");
-const count = document.getElementById("resultCount");
-const modal = document.getElementById("previewModal");
-const modalTitle = document.getElementById("modalTitle");
-const modalBody = document.getElementById("modalBody");
-
-const bytes = n => {
-  const size = Number(n) || 0;
-  if (size < 1024) return size + " B";
-  if (size < 1024 * 1024) return (size / 1024).toFixed(1) + " KB";
-  if (size < 1024 * 1024 * 1024) return (size / 1024 / 1024).toFixed(1) + " MB";
-  return (size / 1024 / 1024 / 1024).toFixed(2) + " GB";
-};
-const esc = value => String(value ?? "").replace(/[&<>"']/g, char => ({
-  "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"
-}[char]));
-
-function updateFormats() {
-  const selected = filter.value;
-  const formats = [...new Set(files.map(file => file.format).filter(Boolean))].sort();
-  filter.innerHTML = '<option value="all">All file types</option>' +
-    formats.map(format => '<option value="' + esc(format) + '">' + esc(format) + '</option>').join("");
-  filter.value = formats.includes(selected) ? selected : "all";
-}
-
-function render() {
-  const term = search.value.trim().toLowerCase();
-  let rows = files.filter(file => {
-    const matchesSearch = (file.name + " " + file.path + " " + file.format).toLowerCase().includes(term);
-    const matchesFormat = filter.value === "all" || file.format === filter.value;
-    return matchesSearch && matchesFormat;
-  });
-
-  if (sort.value === "name") rows.sort((a,b) => a.name.localeCompare(b.name));
-  else if (sort.value === "oldest") rows.sort((a,b) => String(a.updatedAt || "").localeCompare(String(b.updatedAt || "")));
-  else rows.sort((a,b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")) || a.name.localeCompare(b.name));
-
-  count.textContent = rows.length + " " + (rows.length === 1 ? "file" : "files");
-  grid.classList.toggle("list", listMode);
-
-  grid.innerHTML = rows.length ? rows.map(file => {
-    const previewable = ["JS","M3U","M3U8","TXT","MD","CSV","PDF","PNG","JPG","JPEG","GIF","WEBP","SVG"].includes(file.format);
-    return '<article class="filecard">' +
-      '<div class="fileicon">' + esc(file.format || "FILE") + '</div>' +
-      '<div class="fileinfo"><div class="filename">' + esc(file.name) + '</div>' +
-      '<div class="filemeta"><span>' + esc(file.format || "File") + '</span><span>·</span><span>' + bytes(file.size) + '</span></div></div>' +
-      '<div class="fileactions">' +
-      (previewable ? '<button class="btn smallbtn primary" type="button" data-preview="' + esc(file.id) + '">Preview</button>' : '') +
-      '<a class="btn smallbtn" href="' + esc(file.downloadUrl) + '" download="' + esc(file.name) + '" rel="noopener">Download</a>' +
-      '</div></article>';
-  }).join("") : '<div class="empty">No files match your search. Try another name or file type.</div>';
-}
-
-async function loadFiles() {
-  try {
-    const response = await fetch("/api/files", { headers: { "Accept": "application/json" } });
-    if (!response.ok) throw new Error("File index unavailable");
-    const data = await response.json();
-    if (!data.ok || !Array.isArray(data.files)) throw new Error("Invalid file index");
-    files = data.files;
-    updateFormats();
-    render();
-  } catch (error) {
-    console.warn("Fileit is using its built-in file list:", error);
-    count.textContent = files.length + " files · offline list";
-  }
-}
-
-async function preview(id) {
-  const file = files.find(item => item.id === id);
-  if (!file) return;
-
-  modalTitle.textContent = file.name;
-  modalBody.textContent = "Loading preview…";
-  modal.classList.add("open");
-  document.body.style.overflow = "hidden";
-
-  try {
-    const response = await fetch(file.downloadUrl);
-    if (!response.ok) throw new Error("Could not load preview (" + response.status + ").");
-    const format = file.format;
-    const contentType = response.headers.get("content-type") || "";
-
-    if (format === "JS" || format === "TXT" || format === "MD" || format === "CSV") {
-      const pre = document.createElement("pre");
-      pre.className = "previewcode";
-      pre.textContent = await response.text();
-      modalBody.replaceChildren(pre);
-      return;
-    }
-
-    if (format === "M3U" || format === "M3U8") {
-      const text = await response.text();
-      let title = "Untitled entry";
-      const entries = [];
-      text.split(/\r?\n/).forEach(line => {
-        const value = line.trim();
-        if (!value) return;
-        if (value.startsWith("#EXTINF:")) title = value.slice(value.indexOf(",") + 1).trim() || "Untitled entry";
-        else if (!value.startsWith("#")) {
-          try {
-            const url = new URL(value);
-            if (url.protocol === "https:" || url.protocol === "http:") entries.push({ title, url: url.href });
-          } catch {}
-          title = "Untitled entry";
-        }
-      });
-      modalBody.innerHTML = entries.length
-        ? entries.map((entry,index) => '<div class="playlistitem"><strong>' + (index+1) + '. ' + esc(entry.title) + '</strong><a href="' + esc(entry.url) + '" target="_blank" rel="noopener noreferrer">' + esc(entry.url) + '</a></div>').join("")
-        : '<p class="notice">No valid web stream entries were found.</p>';
-      const note = document.createElement("p");
-      note.className = "notice";
-      note.textContent = entries.length + " entries. The preview does not automatically play streams.";
-      modalBody.append(note);
-      return;
-    }
-
-    if (format === "PDF") {
-      const frame = document.createElement("iframe");
-      frame.title = "PDF preview";
-      frame.src = file.downloadUrl;
-      frame.style.cssText = "width:100%;height:70vh;border:0;background:white";
-      modalBody.replaceChildren(frame);
-      return;
-    }
-
-    if (["PNG","JPG","JPEG","GIF","WEBP","SVG"].includes(format)) {
-      const image = document.createElement("img");
-      image.src = file.downloadUrl;
-      image.alt = file.name;
-      image.style.cssText = "display:block;max-width:100%;max-height:70vh;margin:auto";
-      modalBody.replaceChildren(image);
-      return;
-    }
-
-    if (contentType.startsWith("text/")) {
-      const pre = document.createElement("pre");
-      pre.className = "previewcode";
-      pre.textContent = await response.text();
-      modalBody.replaceChildren(pre);
-      return;
-    }
-
-    modalBody.textContent = "A browser preview is not available for this format. Download the original file instead.";
-  } catch (error) {
-    modalBody.textContent = error.message + " You can still download the original file.";
-  }
-}
-
-grid.addEventListener("click", event => {
-  const button = event.target.closest("[data-preview]");
-  if (button) preview(button.dataset.preview);
-});
-
-search.addEventListener("input", render);
-filter.addEventListener("change", render);
-sort.addEventListener("change", render);
-
-document.getElementById("gridView").addEventListener("click", () => {
-  listMode = false;
-  document.getElementById("gridView").classList.add("active");
-  document.getElementById("listView").classList.remove("active");
-  render();
-});
-document.getElementById("listView").addEventListener("click", () => {
-  listMode = true;
-  document.getElementById("listView").classList.add("active");
-  document.getElementById("gridView").classList.remove("active");
-  render();
-});
-
-function closePreview() {
-  modal.classList.remove("open");
-  document.body.style.overflow = "";
-}
-document.getElementById("closePreview").addEventListener("click", closePreview);
-modal.addEventListener("click", event => { if (event.target === modal) closePreview(); });
-document.addEventListener("keydown", event => { if (event.key === "Escape") closePreview(); });
-
-updateFormats();
-render();
-loadFiles();
+let files=[], listMode=false, adminSecret=null;
+const $=id=>document.getElementById(id);
+const grid=$("fileGrid"), search=$("searchInput"), filter=$("typeFilter"), sort=$("sortSelect");
+const count=$("resultCount"), modal=$("previewModal"), modalTitle=$("modalTitle"), modalBody=$("modalBody");
+const form=$("uploadForm"), status=$("uploadStatus"), reviewPanel=$("reviewPanel");
+if(!grid)return;
+const bytes=n=>{n=Number(n)||0;return n<1024?n+" B":n<1048576?(n/1024).toFixed(1)+" KB":n<1073741824?(n/1048576).toFixed(1)+" MB":(n/1073741824).toFixed(2)+" GB"};
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function updateFormats(){const selected=filter.value,formats=[...new Set(files.map(f=>f.format).filter(Boolean))].sort();filter.innerHTML='<option value="all">All file types</option>'+formats.map(f=>'<option value="'+esc(f)+'">'+esc(f)+'</option>').join("");filter.value=formats.includes(selected)?selected:"all"}
+function render(){const term=search.value.trim().toLowerCase();let rows=files.filter(f=>(f.name+" "+(f.path||"")+" "+f.format).toLowerCase().includes(term)&&(filter.value==="all"||f.format===filter.value));if(sort.value==="name")rows.sort((a,b)=>a.name.localeCompare(b.name));else if(sort.value==="oldest")rows.sort((a,b)=>String(a.updatedAt||"").localeCompare(String(b.updatedAt||"")));else rows.sort((a,b)=>String(b.updatedAt||"").localeCompare(String(a.updatedAt||""))||a.name.localeCompare(b.name));count.textContent=rows.length+" "+(rows.length===1?"file":"files");grid.classList.toggle("list",listMode);grid.innerHTML=rows.length?rows.map(f=>{const p=["JS","M3U","M3U8","TXT","MD","CSV","PDF","PNG","JPG","JPEG","GIF","WEBP","SVG"].includes(f.format);return '<article class="filecard"><div class="fileicon">'+esc(f.format||"FILE")+'</div><div class="fileinfo"><div class="filename">'+esc(f.name)+'</div><div class="filemeta"><span>'+esc(f.format||"File")+'</span><span>·</span><span>'+bytes(f.size)+'</span></div></div><div class="fileactions">'+(p?'<button class="btn smallbtn primary" type="button" data-preview="'+esc(f.id)+'">Preview</button>':'')+'<a class="btn smallbtn" href="'+esc(f.downloadUrl)+'" download="'+esc(f.name)+'" rel="noopener">Download</a></div></article>'}).join(""):'<div class="empty">No files match your search. Try another name or file type.</div>'}
+async function loadFiles(){try{const r=await fetch("/api/files",{headers:{Accept:"application/json"}});if(!r.ok)throw Error("File index unavailable");const d=await r.json();if(!d.ok||!Array.isArray(d.files))throw Error("Invalid file index");files=d.files;updateFormats();render()}catch(e){console.warn("Fileit file index unavailable",e);count.textContent="Library temporarily unavailable"}}
+async function preview(id){const f=files.find(x=>x.id===id);if(!f)return;modalTitle.textContent=f.name;modalBody.textContent="Loading preview…";modal.classList.add("open");document.body.style.overflow="hidden";try{const r=await fetch(f.downloadUrl);if(!r.ok)throw Error("Preview unavailable ("+r.status+")");const type=r.headers.get("content-type")||"";if(["JS","TXT","MD","CSV","M3U","M3U8"].includes(f.format)){const t=await r.text();if(["M3U","M3U8"].includes(f.format)){let title="Untitled entry",entries=[];t.split(/\r?\n/).forEach(line=>{const v=line.trim();if(v.startsWith("#EXTINF:"))title=v.slice(v.indexOf(",")+1).trim()||"Untitled entry";else if(v&&!v.startsWith("#")){try{const u=new URL(v);if(["https:","http:"].includes(u.protocol))entries.push({title,url:u.href})}catch{}title="Untitled entry"}});modalBody.innerHTML=entries.length?entries.map((e,i)=>'<div class="playlistitem"><strong>'+(i+1)+'. '+esc(e.title)+'</strong><a target="_blank" rel="noopener noreferrer" href="'+esc(e.url)+'">'+esc(e.url)+'</a></div>').join(""):'<p class="notice">No valid playlist entries.</p>';return}const pre=document.createElement("pre");pre.className="previewcode";pre.textContent=t;modalBody.replaceChildren(pre);return}if(f.format==="PDF"){const x=document.createElement("iframe");x.title="PDF preview";x.src=f.downloadUrl;x.style.cssText="width:100%;height:70vh;border:0;background:white";modalBody.replaceChildren(x);return}if(["PNG","JPG","JPEG","GIF","WEBP","SVG"].includes(f.format)){const x=document.createElement("img");x.src=f.downloadUrl;x.alt=f.name;x.style.cssText="display:block;max-width:100%;max-height:70vh;margin:auto";modalBody.replaceChildren(x);return}if(type.startsWith("text/")){const p=document.createElement("pre");p.className="previewcode";p.textContent=await r.text();modalBody.replaceChildren(p);return}modalBody.textContent="Preview is not available for this format."}catch(e){modalBody.textContent=e.message+" You can still download the original file."}}
+async function uploadOne(file,meta){const init=await fetch("/api/upload/start",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({...meta,name:file.name,size:file.size,mimeType:file.type||"application/octet-stream"})});const data=await init.json();if(!init.ok||!data.ok)throw Error(data.error||"Could not start upload");let offset=0;while(offset<file.size){const end=Math.min(offset+data.chunkSize,file.size),chunk=file.slice(offset,end);const r=await fetch("/api/upload/chunk/"+encodeURIComponent(data.uploadId),{method:"PUT",headers:{"Content-Range":"bytes "+offset+"-"+(end-1)+"/"+file.size,"Content-Type":"application/octet-stream"},body:chunk});const result=await r.json();if(!r.ok||!result.ok)throw Error(result.error||"Upload failed");offset=end;status.textContent="Uploading "+file.name+" — "+Math.round(offset/file.size*100)+"%"}}
+if(form)form.addEventListener("submit",async e=>{e.preventDefault();const name=$("submitterName").value.trim(),selected=$("uploadFiles").files,desc=$("uploadDescription").value.trim(),category=$("uploadCategory").value;if(!selected.length)return;if(selected.length>5){status.textContent="Choose up to 5 files at once.";return}const total=[...selected].reduce((n,f)=>n+f.size,0);if(total>1073741824){status.textContent="Combined upload size must be at most 1 GB.";return}if([...selected].some(f=>f.size>1073741824)){status.textContent="Each file must be at most 1 GB.";return}const button=form.querySelector('button[type="submit"]');button.disabled=true;try{for(const file of selected){status.textContent="Preparing "+file.name+"…";await uploadOne(file,{submitterName:name,description:desc,category})}status.textContent="Upload received. Your files are private until the owner approves them.";form.reset()}catch(err){status.textContent=err.message}finally{button.disabled=false}});
+async function loadReviews(){if(!adminSecret){adminSecret=prompt("Enter the Fileit owner setup key. It is not saved in this browser.");if(!adminSecret)return}const r=await fetch("/api/admin/submissions",{headers:{Authorization:"Bearer "+adminSecret}});const d=await r.json();if(!r.ok){adminSecret=null;reviewPanel.textContent=d.error||"Owner access denied.";return}reviewPanel.innerHTML=d.submissions.length?d.submissions.map(s=>'<article class="reviewitem"><strong>'+esc(s.original_filename)+'</strong><p>'+esc(s.submitter_name)+' · '+esc(s.category)+' · '+bytes(s.size_bytes)+'</p><p>'+esc(s.description)+'</p><button class="btn smallbtn primary" data-review="approve" data-id="'+esc(s.id)+'">Approve & publish</button> <button class="btn smallbtn" data-review="reject" data-id="'+esc(s.id)+'">Reject</button></article>').join(""):'<p class="notice">No pending submissions.</p>'}
+$("reviewButton")?.addEventListener("click",()=>loadReviews().catch(e=>reviewPanel.textContent=e.message));
+reviewPanel?.addEventListener("click",async e=>{const b=e.target.closest("[data-review]");if(!b)return;b.disabled=true;try{const r=await fetch("/api/admin/submissions/"+encodeURIComponent(b.dataset.id)+"/"+b.dataset.review,{method:"POST",headers:{Authorization:"Bearer "+adminSecret}}),d=await r.json();if(!r.ok||!d.ok)throw Error(d.error||"Review action failed");await loadReviews();await loadFiles()}catch(err){alert(err.message);b.disabled=false}});
+grid.addEventListener("click",e=>{const b=e.target.closest("[data-preview]");if(b)preview(b.dataset.preview)});
+search.addEventListener("input",render);filter.addEventListener("change",render);sort.addEventListener("change",render);
+$("gridView").addEventListener("click",()=>{listMode=false;$("gridView").classList.add("active");$("listView").classList.remove("active");render()});
+$("listView").addEventListener("click",()=>{listMode=true;$("listView").classList.add("active");$("gridView").classList.remove("active");render()});
+function closePreview(){modal.classList.remove("open");document.body.style.overflow=""}
+$("closePreview").addEventListener("click",closePreview);modal.addEventListener("click",e=>{if(e.target===modal)closePreview()});document.addEventListener("keydown",e=>{if(e.key==="Escape")closePreview()});
+updateFormats();render();loadFiles();
 })();
