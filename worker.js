@@ -1,232 +1,32 @@
-const FILE_MANAGER_JS = "(() => {\n\"use strict\";\n\nconst RAW = \"https://raw.githubusercontent.com/pranavjovan1/yt-playback-enhancer/main/\";\nconst initialFiles = [\n  { id:\"github:YT-enhancer-v2.3.js\", name:\"YT-enhancer-v2.3.js\", format:\"JS\", size:18417, downloadUrl:RAW+\"YT-enhancer-v2.3.js\" },\n  { id:\"github:english_video_playlist_updated.m3u\", name:\"english_video_playlist_updated.m3u\", format:\"M3U\", size:5842, downloadUrl:RAW+\"english_video_playlist_updated.m3u\" }\n];\nlet files = initialFiles;\nlet listMode = false;\n\nconst grid = document.getElementById(\"fileGrid\");\nif (!grid) return;\n\nconst search = document.getElementById(\"searchInput\");\nconst filter = document.getElementById(\"typeFilter\");\nconst sort = document.getElementById(\"sortSelect\");\nconst count = document.getElementById(\"resultCount\");\nconst modal = document.getElementById(\"previewModal\");\nconst modalTitle = document.getElementById(\"modalTitle\");\nconst modalBody = document.getElementById(\"modalBody\");\n\nconst bytes = n => {\n  const size = Number(n) || 0;\n  if (size < 1024) return size + \" B\";\n  if (size < 1024 * 1024) return (size / 1024).toFixed(1) + \" KB\";\n  if (size < 1024 * 1024 * 1024) return (size / 1024 / 1024).toFixed(1) + \" MB\";\n  return (size / 1024 / 1024 / 1024).toFixed(2) + \" GB\";\n};\nconst esc = value => String(value ?? \"\").replace(/[&<>\"']/g, char => ({\n  \"&\":\"&amp;\", \"<\":\"&lt;\", \">\":\"&gt;\", '\"':\"&quot;\", \"'\":\"&#39;\"\n}[char]));\n\nfunction updateFormats() {\n  const selected = filter.value;\n  const formats = [...new Set(files.map(file => file.format).filter(Boolean))].sort();\n  filter.innerHTML = '<option value=\"all\">All file types</option>' +\n    formats.map(format => '<option value=\"' + esc(format) + '\">' + esc(format) + '</option>').join(\"\");\n  filter.value = formats.includes(selected) ? selected : \"all\";\n}\n\nfunction render() {\n  const term = search.value.trim().toLowerCase();\n  let rows = files.filter(file => {\n    const matchesSearch = (file.name + \" \" + file.path + \" \" + file.format).toLowerCase().includes(term);\n    const matchesFormat = filter.value === \"all\" || file.format === filter.value;\n    return matchesSearch && matchesFormat;\n  });\n\n  if (sort.value === \"name\") rows.sort((a,b) => a.name.localeCompare(b.name));\n  else if (sort.value === \"oldest\") rows.sort((a,b) => String(a.updatedAt || \"\").localeCompare(String(b.updatedAt || \"\")));\n  else rows.sort((a,b) => String(b.updatedAt || \"\").localeCompare(String(a.updatedAt || \"\")) || a.name.localeCompare(b.name));\n\n  count.textContent = rows.length + \" \" + (rows.length === 1 ? \"file\" : \"files\");\n  grid.classList.toggle(\"list\", listMode);\n\n  grid.innerHTML = rows.length ? rows.map(file => {\n    const previewable = [\"JS\",\"M3U\",\"M3U8\",\"TXT\",\"MD\",\"CSV\",\"PDF\",\"PNG\",\"JPG\",\"JPEG\",\"GIF\",\"WEBP\",\"SVG\"].includes(file.format);\n    return '<article class=\"filecard\">' +\n      '<div class=\"fileicon\">' + esc(file.format || \"FILE\") + '</div>' +\n      '<div class=\"fileinfo\"><div class=\"filename\">' + esc(file.name) + '</div>' +\n      '<div class=\"filemeta\"><span>' + esc(file.format || \"File\") + '</span><span>·</span><span>' + bytes(file.size) + '</span></div></div>' +\n      '<div class=\"fileactions\">' +\n      (previewable ? '<button class=\"btn smallbtn primary\" type=\"button\" data-preview=\"' + esc(file.id) + '\">Preview</button>' : '') +\n      '<a class=\"btn smallbtn\" href=\"' + esc(file.downloadUrl) + '\" download=\"' + esc(file.name) + '\" rel=\"noopener\">Download</a>' +\n      '</div></article>';\n  }).join(\"\") : '<div class=\"empty\">No files match your search. Try another name or file type.</div>';\n}\n\nasync function loadFiles() {\n  try {\n    const response = await fetch(\"/api/files\", { headers: { \"Accept\": \"application/json\" } });\n    if (!response.ok) throw new Error(\"File index unavailable\");\n    const data = await response.json();\n    if (!data.ok || !Array.isArray(data.files)) throw new Error(\"Invalid file index\");\n    files = data.files;\n    updateFormats();\n    render();\n  } catch (error) {\n    console.warn(\"Fileit is using its built-in file list:\", error);\n    count.textContent = files.length + \" files · offline list\";\n  }\n}\n\nasync function preview(id) {\n  const file = files.find(item => item.id === id);\n  if (!file) return;\n\n  modalTitle.textContent = file.name;\n  modalBody.textContent = \"Loading preview…\";\n  modal.classList.add(\"open\");\n  document.body.style.overflow = \"hidden\";\n\n  try {\n    const response = await fetch(file.downloadUrl);\n    if (!response.ok) throw new Error(\"Could not load preview (\" + response.status + \").\");\n    const format = file.format;\n    const contentType = response.headers.get(\"content-type\") || \"\";\n\n    if (format === \"JS\" || format === \"TXT\" || format === \"MD\" || format === \"CSV\") {\n      const pre = document.createElement(\"pre\");\n      pre.className = \"previewcode\";\n      pre.textContent = await response.text();\n      modalBody.replaceChildren(pre);\n      return;\n    }\n\n    if (format === \"M3U\" || format === \"M3U8\") {\n      const text = await response.text();\n      let title = \"Untitled entry\";\n      const entries = [];\n      text.split(/\\r?\\n/).forEach(line => {\n        const value = line.trim();\n        if (!value) return;\n        if (value.startsWith(\"#EXTINF:\")) title = value.slice(value.indexOf(\",\") + 1).trim() || \"Untitled entry\";\n        else if (!value.startsWith(\"#\")) {\n          try {\n            const url = new URL(value);\n            if (url.protocol === \"https:\" || url.protocol === \"http:\") entries.push({ title, url: url.href });\n          } catch {}\n          title = \"Untitled entry\";\n        }\n      });\n      modalBody.innerHTML = entries.length\n        ? entries.map((entry,index) => '<div class=\"playlistitem\"><strong>' + (index+1) + '. ' + esc(entry.title) + '</strong><a href=\"' + esc(entry.url) + '\" target=\"_blank\" rel=\"noopener noreferrer\">' + esc(entry.url) + '</a></div>').join(\"\")\n        : '<p class=\"notice\">No valid web stream entries were found.</p>';\n      const note = document.createElement(\"p\");\n      note.className = \"notice\";\n      note.textContent = entries.length + \" entries. The preview does not automatically play streams.\";\n      modalBody.append(note);\n      return;\n    }\n\n    if (format === \"PDF\") {\n      const frame = document.createElement(\"iframe\");\n      frame.title = \"PDF preview\";\n      frame.src = file.downloadUrl;\n      frame.style.cssText = \"width:100%;height:70vh;border:0;background:white\";\n      modalBody.replaceChildren(frame);\n      return;\n    }\n\n    if ([\"PNG\",\"JPG\",\"JPEG\",\"GIF\",\"WEBP\",\"SVG\"].includes(format)) {\n      const image = document.createElement(\"img\");\n      image.src = file.downloadUrl;\n      image.alt = file.name;\n      image.style.cssText = \"display:block;max-width:100%;max-height:70vh;margin:auto\";\n      modalBody.replaceChildren(image);\n      return;\n    }\n\n    if (contentType.startsWith(\"text/\")) {\n      const pre = document.createElement(\"pre\");\n      pre.className = \"previewcode\";\n      pre.textContent = await response.text();\n      modalBody.replaceChildren(pre);\n      return;\n    }\n\n    modalBody.textContent = \"A browser preview is not available for this format. Download the original file instead.\";\n  } catch (error) {\n    modalBody.textContent = error.message + \" You can still download the original file.\";\n  }\n}\n\ngrid.addEventListener(\"click\", event => {\n  const button = event.target.closest(\"[data-preview]\");\n  if (button) preview(button.dataset.preview);\n});\n\nsearch.addEventListener(\"input\", render);\nfilter.addEventListener(\"change\", render);\nsort.addEventListener(\"change\", render);\n\ndocument.getElementById(\"gridView\").addEventListener(\"click\", () => {\n  listMode = false;\n  document.getElementById(\"gridView\").classList.add(\"active\");\n  document.getElementById(\"listView\").classList.remove(\"active\");\n  render();\n});\ndocument.getElementById(\"listView\").addEventListener(\"click\", () => {\n  listMode = true;\n  document.getElementById(\"listView\").classList.add(\"active\");\n  document.getElementById(\"gridView\").classList.remove(\"active\");\n  render();\n});\n\nfunction closePreview() {\n  modal.classList.remove(\"open\");\n  document.body.style.overflow = \"\";\n}\ndocument.getElementById(\"closePreview\").addEventListener(\"click\", closePreview);\nmodal.addEventListener(\"click\", event => { if (event.target === modal) closePreview(); });\ndocument.addEventListener(\"keydown\", event => { if (event.key === \"Escape\") closePreview(); });\n\nupdateFormats();\nrender();\nloadFiles();\n})();";
-
-const json = (data, status = 200) => new Response(JSON.stringify(data), {
-  status,
-  headers: {
-    "content-type": "application/json; charset=utf-8",
-    "cache-control": "no-store",
-    "x-content-type-options": "nosniff"
-  }
-});
-
-const REPOSITORY = "pranavjovan1/yt-playback-enhancer";
-const BRANCH = "main";
-const MAX_FILE_BYTES = 1024 * 1024 * 1024;
-const ALLOWED_LIBRARY_FORMATS = new Set([
-  "pdf", "doc", "docx", "ppt", "pptx", "xls", "xlsx", "csv", "txt", "md",
-  "jpg", "jpeg", "png", "gif", "webp", "svg",
-  "mp3", "wav", "ogg", "mp4", "webm", "m3u", "m3u8"
-]);
-const ROOT_ALLOWLIST = new Set([
-  "YT-enhancer-v2.3.js",
-  "english_video_playlist_updated.m3u"
-]);
-
-function fileFormat(path) {
-  return path.split(".").pop().toUpperCase();
-}
-
-function mimeType(path) {
-  const ext = path.split(".").pop().toLowerCase();
-  const types = {
-    pdf:"application/pdf", doc:"application/msword",
-    docx:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    ppt:"application/vnd.ms-powerpoint",
-    pptx:"application/vnd.openxmlformats-officedocument.presentationml.presentation",
-    xls:"application/vnd.ms-excel",
-    xlsx:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    csv:"text/csv", txt:"text/plain", md:"text/markdown",
-    jpg:"image/jpeg", jpeg:"image/jpeg", png:"image/png", gif:"image/gif",
-    webp:"image/webp", svg:"image/svg+xml", mp3:"audio/mpeg", wav:"audio/wav",
-    ogg:"audio/ogg", mp4:"video/mp4", webm:"video/webm",
-    m3u:"audio/x-mpegurl", m3u8:"application/vnd.apple.mpegurl", js:"text/javascript"
-  };
-  return types[ext] || "application/octet-stream";
-}
-
-function isPublicLibraryFile(item) {
-  if (item.type !== "blob" || !item.path || item.path.startsWith(".") || item.path.includes("/.")) return false;
-  if (!Number.isInteger(item.size) || item.size < 0 || item.size > MAX_FILE_BYTES) return false;
-  if (ROOT_ALLOWLIST.has(item.path)) return true;
-  if (!item.path.startsWith("library/")) return false;
-  return ALLOWED_LIBRARY_FORMATS.has(item.path.split(".").pop().toLowerCase());
-}
-
-async function listGitHubFiles(env) {
-  const cacheKey = new Request("https://fileit-internal-cache.local/api/files");
-  const cache = caches.default;
-  const cached = await cache.match(cacheKey);
-  if (cached) return cached;
-
-  const response = await fetch(
-    "https://api.github.com/repos/" + REPOSITORY + "/git/trees/" + BRANCH + "?recursive=1",
-    { headers: {
-      "Accept":"application/vnd.github+json",
-      "User-Agent":"Fileit-Resource-Library",
-      "X-GitHub-Api-Version":"2022-11-28"
-    }}
-  );
-  if (!response.ok) {
-    console.error("GitHub resource index request failed:", response.status);
-    throw new Error("GitHub resource index unavailable");
-  }
-
-  const tree = await response.json();
-  if (tree.truncated) throw new Error("GitHub resource index is too large");
-  const files = (tree.tree || []).filter(isPublicLibraryFile).map(item => ({
-    id:"github:" + item.path,
-    name:item.path.split("/").pop(),
-    path:item.path,
-    format:fileFormat(item.path),
-    mimeType:mimeType(item.path),
-    size:item.size,
-    source:"github",
-    downloadUrl:"https://raw.githubusercontent.com/" + REPOSITORY + "/" + BRANCH + "/" +
-      item.path.split("/").map(encodeURIComponent).join("/"),
-    updatedAt:null
-  })).sort((a,b) => a.name.localeCompare(b.name));
-
-  if (files.length) {
-    const statements = files.map(file => env.DB.prepare(
-      "INSERT INTO resources (id,name,path,format,mime_type,size_bytes,source,status,updated_at) " +
-      "VALUES (?1,?2,?3,?4,?5,?6,'github','approved',strftime('%Y-%m-%dT%H:%M:%fZ','now')) " +
-      "ON CONFLICT(path) DO UPDATE SET name=excluded.name,format=excluded.format," +
-      "mime_type=excluded.mime_type,size_bytes=excluded.size_bytes,status='approved'," +
-      "updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')"
-    ).bind(file.id,file.name,file.path,file.format,file.mimeType,file.size));
-    await env.DB.batch(statements);
-  }
-
-  const result = json({ok:true,count:files.length,files,source:"github"});
-  result.headers.set("cache-control","public, max-age=60");
-  await cache.put(cacheKey,result.clone());
-  return result;
-}
-
-export default {
-  async fetch(request, env) {
-    const url = new URL(request.url);
-
-    if (url.pathname === "/assets/fileit.js") {
-      return new Response(FILE_MANAGER_JS, {
-        headers: {
-          "content-type":"application/javascript; charset=utf-8",
-          "cache-control":"public, max-age=300",
-          "x-content-type-options":"nosniff"
-        }
-      });
-    }
+const FILE_MANAGER_JS = "(() => {\n\"use strict\";\nlet files=[], listMode=false, adminSecret=null;\nconst $=id=>document.getElementById(id);\nconst grid=$(\"fileGrid\"), search=$(\"searchInput\"), filter=$(\"typeFilter\"), sort=$(\"sortSelect\");\nconst count=$(\"resultCount\"), modal=$(\"previewModal\"), modalTitle=$(\"modalTitle\"), modalBody=$(\"modalBody\");\nconst form=$(\"uploadForm\"), status=$(\"uploadStatus\"), reviewPanel=$(\"reviewPanel\");\nif(!grid)return;\nconst bytes=n=>{n=Number(n)||0;return n<1024?n+\" B\":n<1048576?(n/1024).toFixed(1)+\" KB\":n<1073741824?(n/1048576).toFixed(1)+\" MB\":(n/1073741824).toFixed(2)+\" GB\"};\nconst esc=v=>String(v??\"\").replace(/[&<>\"']/g,c=>({\"&\":\"&amp;\",\"<\":\"&lt;\",\">\":\"&gt;\",'\"':\"&quot;\",\"'\":\"&#39;\"}[c]));\nfunction updateFormats(){const selected=filter.value,formats=[...new Set(files.map(f=>f.format).filter(Boolean))].sort();filter.innerHTML='<option value=\"all\">All file types</option>'+formats.map(f=>'<option value=\"'+esc(f)+'\">'+esc(f)+'</option>').join(\"\");filter.value=formats.includes(selected)?selected:\"all\"}\nfunction render(){const term=search.value.trim().toLowerCase();let rows=files.filter(f=>(f.name+\" \"+(f.path||\"\")+\" \"+f.format).toLowerCase().includes(term)&&(filter.value===\"all\"||f.format===filter.value));if(sort.value===\"name\")rows.sort((a,b)=>a.name.localeCompare(b.name));else if(sort.value===\"oldest\")rows.sort((a,b)=>String(a.updatedAt||\"\").localeCompare(String(b.updatedAt||\"\")));else rows.sort((a,b)=>String(b.updatedAt||\"\").localeCompare(String(a.updatedAt||\"\"))||a.name.localeCompare(b.name));count.textContent=rows.length+\" \"+(rows.length===1?\"file\":\"files\");grid.classList.toggle(\"list\",listMode);grid.innerHTML=rows.length?rows.map(f=>{const p=[\"JS\",\"M3U\",\"M3U8\",\"TXT\",\"MD\",\"CSV\",\"PDF\",\"PNG\",\"JPG\",\"JPEG\",\"GIF\",\"WEBP\",\"SVG\"].includes(f.format);return '<article class=\"filecard\"><div class=\"fileicon\">'+esc(f.format||\"FILE\")+'</div><div class=\"fileinfo\"><div class=\"filename\">'+esc(f.name)+'</div><div class=\"filemeta\"><span>'+esc(f.format||\"File\")+'</span><span>·</span><span>'+bytes(f.size)+'</span></div></div><div class=\"fileactions\">'+(p?'<button class=\"btn smallbtn primary\" type=\"button\" data-preview=\"'+esc(f.id)+'\">Preview</button>':'')+'<a class=\"btn smallbtn\" href=\"'+esc(f.downloadUrl)+'\" download=\"'+esc(f.name)+'\" rel=\"noopener\">Download</a></div></article>'}).join(\"\"):'<div class=\"empty\">No files match your search. Try another name or file type.</div>'}\nasync function loadFiles(){try{const r=await fetch(\"/api/files\",{headers:{Accept:\"application/json\"}});if(!r.ok)throw Error(\"File index unavailable\");const d=await r.json();if(!d.ok||!Array.isArray(d.files))throw Error(\"Invalid file index\");files=d.files;updateFormats();render()}catch(e){console.warn(\"Fileit file index unavailable\",e);count.textContent=\"Library temporarily unavailable\"}}\nasync function preview(id){const f=files.find(x=>x.id===id);if(!f)return;modalTitle.textContent=f.name;modalBody.textContent=\"Loading preview…\";modal.classList.add(\"open\");document.body.style.overflow=\"hidden\";try{const r=await fetch(f.downloadUrl);if(!r.ok)throw Error(\"Preview unavailable (\"+r.status+\")\");const type=r.headers.get(\"content-type\")||\"\";if([\"JS\",\"TXT\",\"MD\",\"CSV\",\"M3U\",\"M3U8\"].includes(f.format)){const t=await r.text();if([\"M3U\",\"M3U8\"].includes(f.format)){let title=\"Untitled entry\",entries=[];t.split(/\\r?\\n/).forEach(line=>{const v=line.trim();if(v.startsWith(\"#EXTINF:\"))title=v.slice(v.indexOf(\",\")+1).trim()||\"Untitled entry\";else if(v&&!v.startsWith(\"#\")){try{const u=new URL(v);if([\"https:\",\"http:\"].includes(u.protocol))entries.push({title,url:u.href})}catch{}title=\"Untitled entry\"}});modalBody.innerHTML=entries.length?entries.map((e,i)=>'<div class=\"playlistitem\"><strong>'+(i+1)+'. '+esc(e.title)+'</strong><a target=\"_blank\" rel=\"noopener noreferrer\" href=\"'+esc(e.url)+'\">'+esc(e.url)+'</a></div>').join(\"\"):'<p class=\"notice\">No valid playlist entries.</p>';return}const pre=document.createElement(\"pre\");pre.className=\"previewcode\";pre.textContent=t;modalBody.replaceChildren(pre);return}if(f.format===\"PDF\"){const x=document.createElement(\"iframe\");x.title=\"PDF preview\";x.src=f.downloadUrl;x.style.cssText=\"width:100%;height:70vh;border:0;background:white\";modalBody.replaceChildren(x);return}if([\"PNG\",\"JPG\",\"JPEG\",\"GIF\",\"WEBP\",\"SVG\"].includes(f.format)){const x=document.createElement(\"img\");x.src=f.downloadUrl;x.alt=f.name;x.style.cssText=\"display:block;max-width:100%;max-height:70vh;margin:auto\";modalBody.replaceChildren(x);return}if(type.startsWith(\"text/\")){const p=document.createElement(\"pre\");p.className=\"previewcode\";p.textContent=await r.text();modalBody.replaceChildren(p);return}modalBody.textContent=\"Preview is not available for this format.\"}catch(e){modalBody.textContent=e.message+\" You can still download the original file.\"}}\nasync function uploadOne(file,meta){const init=await fetch(\"/api/upload/start\",{method:\"POST\",headers:{\"content-type\":\"application/json\"},body:JSON.stringify({...meta,name:file.name,size:file.size,mimeType:file.type||\"application/octet-stream\"})});const data=await init.json();if(!init.ok||!data.ok)throw Error(data.error||\"Could not start upload\");let offset=0;while(offset<file.size){const end=Math.min(offset+data.chunkSize,file.size),chunk=file.slice(offset,end);const r=await fetch(\"/api/upload/chunk/\"+encodeURIComponent(data.uploadId),{method:\"PUT\",headers:{\"Content-Range\":\"bytes \"+offset+\"-\"+(end-1)+\"/\"+file.size,\"Content-Type\":\"application/octet-stream\"},body:chunk});const result=await r.json();if(!r.ok||!result.ok)throw Error(result.error||\"Upload failed\");offset=end;status.textContent=\"Uploading \"+file.name+\" — \"+Math.round(offset/file.size*100)+\"%\"}}\nif(form)form.addEventListener(\"submit\",async e=>{e.preventDefault();const name=$(\"submitterName\").value.trim(),selected=$(\"uploadFiles\").files,desc=$(\"uploadDescription\").value.trim(),category=$(\"uploadCategory\").value;if(!selected.length)return;if(selected.length>5){status.textContent=\"Choose up to 5 files at once.\";return}const total=[...selected].reduce((n,f)=>n+f.size,0);if(total>1073741824){status.textContent=\"Combined upload size must be at most 1 GB.\";return}if([...selected].some(f=>f.size>1073741824)){status.textContent=\"Each file must be at most 1 GB.\";return}const button=form.querySelector('button[type=\"submit\"]');button.disabled=true;try{for(const file of selected){status.textContent=\"Preparing \"+file.name+\"…\";await uploadOne(file,{submitterName:name,description:desc,category})}status.textContent=\"Upload received. Your files are private until the owner approves them.\";form.reset()}catch(err){status.textContent=err.message}finally{button.disabled=false}});\nasync function loadReviews(){if(!adminSecret){adminSecret=prompt(\"Enter the Fileit owner setup key. It is not saved in this browser.\");if(!adminSecret)return}const r=await fetch(\"/api/admin/submissions\",{headers:{Authorization:\"Bearer \"+adminSecret}});const d=await r.json();if(!r.ok){adminSecret=null;reviewPanel.textContent=d.error||\"Owner access denied.\";return}reviewPanel.innerHTML=d.submissions.length?d.submissions.map(s=>'<article class=\"reviewitem\"><strong>'+esc(s.original_filename)+'</strong><p>'+esc(s.submitter_name)+' · '+esc(s.category)+' · '+bytes(s.size_bytes)+'</p><p>'+esc(s.description)+'</p><button class=\"btn smallbtn primary\" data-review=\"approve\" data-id=\"'+esc(s.id)+'\">Approve & publish</button> <button class=\"btn smallbtn\" data-review=\"reject\" data-id=\"'+esc(s.id)+'\">Reject</button></article>').join(\"\"):'<p class=\"notice\">No pending submissions.</p>'}\n$(\"reviewButton\")?.addEventListener(\"click\",()=>loadReviews().catch(e=>reviewPanel.textContent=e.message));\nreviewPanel?.addEventListener(\"click\",async e=>{const b=e.target.closest(\"[data-review]\");if(!b)return;b.disabled=true;try{const r=await fetch(\"/api/admin/submissions/\"+encodeURIComponent(b.dataset.id)+\"/\"+b.dataset.review,{method:\"POST\",headers:{Authorization:\"Bearer \"+adminSecret}}),d=await r.json();if(!r.ok||!d.ok)throw Error(d.error||\"Review action failed\");await loadReviews();await loadFiles()}catch(err){alert(err.message);b.disabled=false}});\ngrid.addEventListener(\"click\",e=>{const b=e.target.closest(\"[data-preview]\");if(b)preview(b.dataset.preview)});\nsearch.addEventListener(\"input\",render);filter.addEventListener(\"change\",render);sort.addEventListener(\"change\",render);\n$(\"gridView\").addEventListener(\"click\",()=>{listMode=false;$(\"gridView\").classList.add(\"active\");$(\"listView\").classList.remove(\"active\");render()});\n$(\"listView\").addEventListener(\"click\",()=>{listMode=true;$(\"listView\").classList.add(\"active\");$(\"gridView\").classList.remove(\"active\");render()});\nfunction closePreview(){modal.classList.remove(\"open\");document.body.style.overflow=\"\"}\n$(\"closePreview\").addEventListener(\"click\",closePreview);modal.addEventListener(\"click\",e=>{if(e.target===modal)closePreview()});document.addEventListener(\"keydown\",e=>{if(e.key===\"Escape\")closePreview()});\nupdateFormats();render();loadFiles();\n})();";
 
 
-    // Google Drive OAuth: state + PKCE protect the authorization flow.
-    if (url.pathname === "/api/auth/google/callback") {
-      if (request.method !== "GET") return json({ok:false,error:"Method not allowed"},405);
-      const code = url.searchParams.get("code");
-      const state = url.searchParams.get("state");
-      const oauthError = url.searchParams.get("error");
-      if (oauthError) return new Response("Google authorization was not completed. You may close this page.",{status:400,headers:{"content-type":"text/plain; charset=utf-8","cache-control":"no-store"}});
-      if (!code || !state || state.length > 256) return new Response("Invalid authorization response.",{status:400});
-      try {
-        const pending = await env.DB.prepare(
-          "SELECT state,verifier,expires_at FROM google_oauth_states WHERE state=?1"
-        ).bind(state).first();
-        if (!pending || Date.parse(pending.expires_at) <= Date.now()) {
-          if (pending) await env.DB.prepare("DELETE FROM google_oauth_states WHERE state=?1").bind(state).run();
-          return new Response("Authorization session expired or invalid. Restart from Fileit.",{status:400});
-        }
-        await env.DB.prepare("DELETE FROM google_oauth_states WHERE state=?1").bind(state).run();
-        if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !env.GOOGLE_TOKEN_ENCRYPTION_KEY) {
-          return new Response("Fileit Google Drive setup is not finished. No credentials were stored.",{status:503});
-        }
-        const redirectUri = url.origin + "/api/auth/google/callback";
-        const tokenResponse = await fetch("https://oauth2.googleapis.com/token",{
-          method:"POST",
-          headers:{"content-type":"application/x-www-form-urlencoded"},
-          body:new URLSearchParams({
-            code,client_id:env.GOOGLE_CLIENT_ID,client_secret:env.GOOGLE_CLIENT_SECRET,
-            redirect_uri:redirectUri,grant_type:"authorization_code",code_verifier:pending.verifier
-          })
-        });
-        const tokenData = await tokenResponse.json();
-        if (!tokenResponse.ok || !tokenData.refresh_token) {
-          console.error("Google OAuth token exchange failed:",tokenResponse.status,tokenData.error || "refresh token unavailable");
-          return new Response("Google authorization could not be completed. Return to Fileit and retry consent.",{status:502});
-        }
-        const keyBytes = Uint8Array.from(atob(env.GOOGLE_TOKEN_ENCRYPTION_KEY),c=>c.charCodeAt(0));
-        if (keyBytes.length !== 32) return new Response("Fileit token encryption configuration is invalid.",{status:503});
-        const cryptoKey = await crypto.subtle.importKey("raw",keyBytes,{name:"AES-GCM"},false,["encrypt"]);
-        const iv = crypto.getRandomValues(new Uint8Array(12));
-        const encrypted = await crypto.subtle.encrypt({name:"AES-GCM",iv},cryptoKey,new TextEncoder().encode(tokenData.refresh_token));
-        const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)));
-        await env.DB.prepare(
-          "INSERT INTO google_drive_credentials (id,encrypted_refresh_token,iv,created_at,updated_at) " +
-          "VALUES ('primary',?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now')) " +
-          "ON CONFLICT(id) DO UPDATE SET encrypted_refresh_token=excluded.encrypted_refresh_token,iv=excluded.iv,updated_at=excluded.updated_at"
-        ).bind(b64(encrypted),b64(iv)).run();
-        return new Response("Google Drive authorization completed. You may return to Fileit.",{
-          headers:{"content-type":"text/plain; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}
-        });
-      } catch (error) {
-        console.error("Google OAuth callback failed:",error);
-        return new Response("Fileit could not complete Google authorization. Please retry later.",{status:500});
-      }
-    }
-
-    if (url.pathname === "/api/auth/google/start") {
-      if (request.method !== "POST") return json({ok:false,error:"Method not allowed"},405);
-      if (!env.GOOGLE_SETUP_SECRET || request.headers.get("authorization") !== "Bearer " + env.GOOGLE_SETUP_SECRET) {
-        return json({ok:false,error:"Unauthorized"},401);
-      }
-      if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !env.GOOGLE_TOKEN_ENCRYPTION_KEY) {
-        return json({ok:false,error:"Google OAuth configuration is not ready."},503);
-      }
-      try {
-        const stateBytes = crypto.getRandomValues(new Uint8Array(32));
-        const verifierBytes = crypto.getRandomValues(new Uint8Array(32));
-        const toB64Url = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
-        const state = toB64Url(stateBytes);
-        const verifier = toB64Url(verifierBytes);
-        const challengeDigest = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(verifier));
-        const challenge = toB64Url(new Uint8Array(challengeDigest));
-        await env.DB.prepare("DELETE FROM google_oauth_states WHERE expires_at < ?1").bind(new Date().toISOString()).run();
-        await env.DB.prepare(
-          "INSERT INTO google_oauth_states (state,verifier,expires_at) VALUES (?1,?2,?3)"
-        ).bind(state,verifier,new Date(Date.now()+10*60*1000).toISOString()).run();
-        const auth = new URL("https://accounts.google.com/o/oauth2/v2/auth");
-        auth.search = new URLSearchParams({
-          client_id:env.GOOGLE_CLIENT_ID,redirect_uri:url.origin+"/api/auth/google/callback",
-          response_type:"code",scope:"https://www.googleapis.com/auth/drive.file",
-          access_type:"offline",prompt:"consent",state,code_challenge:challenge,code_challenge_method:"S256"
-        }).toString();
-        return json({ok:true,authorizationUrl:auth.toString()});
-      } catch (error) {
-        console.error("Google OAuth start failed:",error);
-        return json({ok:false,error:"Could not start Google authorization."},500);
-      }
-    }
-
-    if (url.pathname === "/api/health") {
-      if (request.method !== "GET") return json({ok:false,error:"Method not allowed"},405);
-      try {
-        const row = await env.DB.prepare("SELECT 1 AS connected").first();
-        const ok = row?.connected === 1;
-        return json({ok,service:"Fileit",database:ok?"connected":"unavailable",checkedAt:new Date().toISOString()},ok?200:503);
-      } catch (error) {
-        console.error("Fileit database health check failed:",error);
-        return json({ok:false,service:"Fileit",database:"unavailable"},503);
-      }
-    }
-
-    if (url.pathname === "/api/files") {
-      if (request.method !== "GET") return json({ok:false,error:"Method not allowed"},405);
-      try { return await listGitHubFiles(env); }
-      catch (error) {
-        console.error("Fileit file index failed:",error);
-        return json({ok:false,error:"Unable to load the file library right now."},502);
-      }
-    }
-
-    if (url.pathname.startsWith("/api/")) return json({ok:false,error:"API route not found"},404);
-    return env.ASSETS.fetch(request);
-  }
-};
+const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});
+const REPOSITORY="pranavjovan1/yt-playback-enhancer",BRANCH="main",MAX_FILE_BYTES=1024*1024*1024;
+const ALLOWED_LIBRARY_FORMATS=new Set(["pdf","doc","docx","ppt","pptx","xls","xlsx","csv","txt","md","jpg","jpeg","png","gif","webp","svg","mp3","wav","ogg","mp4","webm","m3u","m3u8"]);
+const ROOT_ALLOWLIST=new Set(["YT-enhancer-v2.3.js","english_video_playlist_updated.m3u"]);
+function fileFormat(path){return path.split(".").pop().toUpperCase()}
+function mimeType(path){const ext=path.split(".").pop().toLowerCase();const types={pdf:"application/pdf",doc:"application/msword",docx:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",ppt:"application/vnd.ms-powerpoint",pptx:"application/vnd.openxmlformats-officedocument.presentationml.presentation",xls:"application/vnd.ms-excel",xlsx:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",csv:"text/csv",txt:"text/plain",md:"text/markdown",jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",gif:"image/gif",webp:"image/webp",svg:"image/svg+xml",mp3:"audio/mpeg",wav:"audio/wav",ogg:"audio/ogg",mp4:"video/mp4",webm:"video/webm",m3u:"audio/x-mpegurl",m3u8:"application/vnd.apple.mpegurl",js:"text/javascript"};return types[ext]||"application/octet-stream"}
+function isPublicLibraryFile(item){if(item.type!=="blob"||!item.path||item.path.startsWith(".")||item.path.includes("/.")||!Number.isInteger(item.size)||item.size<0||item.size>MAX_FILE_BYTES)return false;if(ROOT_ALLOWLIST.has(item.path))return true;return item.path.startsWith("library/")&&ALLOWED_LIBRARY_FORMATS.has(item.path.split(".").pop().toLowerCase())}
+async function listGitHubFiles(env){const key=new Request("https://fileit-internal-cache.local/api/files"),cache=caches.default,cached=await cache.match(key);if(cached)return cached;const r=await fetch("https://api.github.com/repos/"+REPOSITORY+"/git/trees/"+BRANCH+"?recursive=1",{headers:{"Accept":"application/vnd.github+json","User-Agent":"Fileit-Resource-Library","X-GitHub-Api-Version":"2022-11-28"}});if(!r.ok)throw Error("GitHub resource index unavailable");const tree=await r.json();if(tree.truncated)throw Error("GitHub resource index is too large");const files=(tree.tree||[]).filter(isPublicLibraryFile).map(item=>({id:"github:"+item.path,name:item.path.split("/").pop(),path:item.path,format:fileFormat(item.path),mimeType:mimeType(item.path),size:item.size,source:"github",downloadUrl:"https://raw.githubusercontent.com/"+REPOSITORY+"/"+BRANCH+"/"+item.path.split("/").map(encodeURIComponent).join("/"),updatedAt:null})).sort((a,b)=>a.name.localeCompare(b.name));if(files.length)await env.DB.batch(files.map(f=>env.DB.prepare("INSERT INTO resources (id,name,path,format,mime_type,size_bytes,source,status,updated_at) VALUES (?1,?2,?3,?4,?5,?6,'github','approved',strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(path) DO UPDATE SET name=excluded.name,format=excluded.format,mime_type=excluded.mime_type,size_bytes=excluded.size_bytes,status='approved',updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')").bind(f.id,f.name,f.path,f.format,f.mimeType,f.size)));const out=json({ok:true,count:files.length,files,source:"github"});out.headers.set("cache-control","public, max-age=60");await cache.put(key,out.clone());return out}
+function decodeB64(s){return Uint8Array.from(atob(s),c=>c.charCodeAt(0))}
+async function googleToken(env){const row=await env.DB.prepare("SELECT encrypted_refresh_token,iv FROM google_drive_credentials WHERE id='primary'").first();if(!row)throw Error("Google Drive is not connected");const key=await crypto.subtle.importKey("raw",decodeB64(env.GOOGLE_TOKEN_ENCRYPTION_KEY),{name:"AES-GCM"},false,["decrypt"]);const token=await crypto.subtle.decrypt({name:"AES-GCM",iv:decodeB64(row.iv)},key,decodeB64(row.encrypted_refresh_token));const refresh=new TextDecoder().decode(token);const r=await fetch("https://oauth2.googleapis.com/token",{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded"},body:new URLSearchParams({client_id:env.GOOGLE_CLIENT_ID,client_secret:env.GOOGLE_CLIENT_SECRET,refresh_token:refresh,grant_type:"refresh_token"})});const d=await r.json();if(!r.ok||!d.access_token){console.error("Google token refresh failed",r.status,d.error);throw Error("Google Drive access could not be refreshed")}return d.access_token}
+async function ownerAllowed(request,env){return !!env.GOOGLE_SETUP_SECRET&&request.headers.get("authorization")==="Bearer "+env.GOOGLE_SETUP_SECRET}
+async function ipHash(request,env){const ip=request.headers.get("CF-Connecting-IP")||"unknown";const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(ip+":"+env.GOOGLE_SETUP_SECRET));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("")}
+async function uploadStart(request,env){let d;try{d=await request.json()}catch{return json({ok:false,error:"Invalid upload details."},400)}const name=String(d.name||"").replace(/[\\/\u0000-\u001f]/g,"_").trim().slice(0,180),ext=name.includes(".")?name.split(".").pop().toLowerCase():"",size=Number(d.size),submitter=String(d.submitterName||"").trim().slice(0,80),description=String(d.description||"").trim().slice(0,500),category=String(d.category||"Other Resources").slice(0,60);if(!name||!submitter||!Number.isSafeInteger(size)||size<1||size>MAX_FILE_BYTES||!ALLOWED_LIBRARY_FORMATS.has(ext))return json({ok:false,error:"Check the file name, size (maximum 1 GB), and supported format."},400);const hash=await ipHash(request,env);const rate=await env.DB.prepare("INSERT INTO upload_rate_limits(ip_hash,window_start,upload_count) VALUES (?1,date('now'),1) ON CONFLICT(ip_hash) DO UPDATE SET upload_count=CASE WHEN window_start=date('now') THEN upload_count+1 ELSE 1 END,window_start=date('now') RETURNING upload_count").bind(hash).first();if((rate?.upload_count||0)>5)return json({ok:false,error:"Daily upload limit reached. Please try again tomorrow."},429);try{const access=await googleToken(env),type=String(d.mimeType||mimeType(name)).slice(0,120);const r=await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,mimeType,size",{method:"POST",headers:{Authorization:"Bearer "+access,"Content-Type":"application/json; charset=UTF-8","X-Upload-Content-Type":type,"X-Upload-Content-Length":String(size)},body:JSON.stringify({name,mimeType:type,description})});if(!r.ok){console.error("Drive resumable session failed",r.status,await r.text());return json({ok:false,error:"Google Drive could not start this upload."},502)}const uploadUrl=r.headers.get("Location");if(!uploadUrl)return json({ok:false,error:"Google Drive did not return an upload session."},502);const id=crypto.randomUUID();await env.DB.prepare("INSERT INTO drive_upload_sessions (id,upload_url,submitter_name,original_filename,description,category,mime_type,size_bytes,ip_hash,expires_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)").bind(id,uploadUrl,submitter,name,description,category,type,size,hash,new Date(Date.now()+24*60*60*1000).toISOString()).run();return json({ok:true,uploadId:id,chunkSize:8*1024*1024})}catch(e){console.error("Upload start failed",e);return json({ok:false,error:"Upload could not be started. Please retry."},503)}}
+async function uploadChunk(request,env,id){const s=await env.DB.prepare("SELECT * FROM drive_upload_sessions WHERE id=?1").bind(id).first();if(!s||Date.parse(s.expires_at)<Date.now())return json({ok:false,error:"Upload session expired. Start again."},404);const range=request.headers.get("content-range")||"",m=range.match(/^bytes (\\d+)-(\\d+)\\/(\\d+)$/);if(!m||Number(m[3])!==s.size_bytes||Number(m[2])<Number(m[1])||Number(m[2])-Number(m[1])+1>10*1024*1024)return json({ok:false,error:"Invalid upload chunk range."},400);const start=Number(m[1]),end=Number(m[2]);if(end>=s.size_bytes)return json({ok:false,error:"Invalid final byte position."},400);try{const access=await googleToken(env);const r=await fetch(s.upload_url,{method:"PUT",headers:{"Content-Length":String(end-start+1),"Content-Range":range,"Content-Type":s.mime_type},body:request.body});if(r.status===308)return json({ok:true,complete:false});if(r.status!==200&&r.status!==201){console.error("Drive chunk upload failed",r.status,await r.text());return json({ok:false,error:"Google Drive rejected an upload chunk."},502)}const drive=await r.json();if(!drive.id)return json({ok:false,error:"Google Drive did not confirm the uploaded file."},502);const submissionId=crypto.randomUUID(),path="drive/"+drive.id,format=fileFormat(s.original_filename);await env.DB.prepare("INSERT INTO submissions (id,submitter_name,original_filename,description,category,storage_key,status) VALUES (?1,?2,?3,?4,?5,?6,'pending')").bind(submissionId,s.submitter_name,s.original_filename,s.description,s.category,drive.id).run();await env.DB.prepare("INSERT INTO resources (id,name,path,format,mime_type,size_bytes,source,status) VALUES (?1,?2,?3,?4,?5,?6,'google_drive','pending')").bind("drive:"+drive.id,s.original_filename,path,format,s.mime_type,s.size_bytes).run();await env.DB.prepare("DELETE FROM drive_upload_sessions WHERE id=?1").bind(id).run();return json({ok:true,complete:true,submissionId})}catch(e){console.error("Upload chunk failed",e);return json({ok:false,error:"Upload failed while saving to Drive."},502)}}
+async function adminSubmissions(request,env){if(!await ownerAllowed(request,env))return json({ok:false,error:"Owner authorization required."},401);const rows=await env.DB.prepare("SELECT s.id,s.submitter_name,s.original_filename,s.description,s.category,s.storage_key,s.created_at,r.size_bytes FROM submissions s JOIN resources r ON r.id='drive:'||s.storage_key WHERE s.status='pending' ORDER BY s.created_at ASC LIMIT 100").all();return json({ok:true,submissions:rows.results||[]})}
+async function reviewSubmission(request,env,id,action){if(!await ownerAllowed(request,env))return json({ok:false,error:"Owner authorization required."},401);const s=await env.DB.prepare("SELECT id,storage_key FROM submissions WHERE id=?1 AND status='pending'").bind(id).first();if(!s)return json({ok:false,error:"Pending submission not found."},404);const access=await googleToken(env);if(action==="approve"){const p=await fetch("https://www.googleapis.com/drive/v3/files/"+encodeURIComponent(s.storage_key)+"/permissions",{method:"POST",headers:{Authorization:"Bearer "+access,"Content-Type":"application/json"},body:JSON.stringify({type:"anyone",role:"reader"})});if(!p.ok&&p.status!==409){console.error("Drive publish failed",p.status,await p.text());return json({ok:false,error:"Could not publish this file. It remains private."},502)}await env.DB.prepare("UPDATE submissions SET status='approved',reviewed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?1").bind(id).run();await env.DB.prepare("UPDATE resources SET status='approved',updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id='drive:'||?1").bind(s.storage_key).run();return json({ok:true})}if(action==="reject"){const del=await fetch("https://www.googleapis.com/drive/v3/files/"+encodeURIComponent(s.storage_key),{method:"DELETE",headers:{Authorization:"Bearer "+access}});if(!del.ok&&del.status!==404){console.error("Drive rejected file delete failed",del.status);return json({ok:false,error:"Could not remove the private Drive upload."},502)}await env.DB.prepare("UPDATE submissions SET status='rejected',reviewed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?1").bind(id).run();await env.DB.prepare("UPDATE resources SET status='rejected' WHERE id='drive:'||?1").bind(s.storage_key).run();return json({ok:true})}return json({ok:false,error:"Unknown review action."},400)}
+async function downloadDrive(request,env,id){const row=await env.DB.prepare("SELECT name,mime_type FROM resources WHERE id=?1 AND source='google_drive' AND status='approved'").bind("drive:"+id).first();if(!row)return new Response("Not found",{status:404});try{const access=await googleToken(env),r=await fetch("https://www.googleapis.com/drive/v3/files/"+encodeURIComponent(id)+"?alt=media",{headers:{Authorization:"Bearer "+access}});if(!r.ok){console.error("Drive download failed",r.status);return new Response("File unavailable",{status:502})}const h=new Headers({"content-type":row.mime_type||"application/octet-stream","content-disposition":"attachment; filename*=UTF-8''"+encodeURIComponent(row.name),"cache-control":"public, max-age=300","x-content-type-options":"nosniff"});return new Response(r.body,{headers:h})}catch(e){console.error("Drive download error",e);return new Response("File unavailable",{status:502})}}
+export default {async fetch(request,env){const url=new URL(request.url);
+if(url.pathname==="/assets/fileit.js")return new Response(FILE_MANAGER_JS,{headers:{"content-type":"application/javascript; charset=utf-8","cache-control":"public, max-age=300","x-content-type-options":"nosniff"}});
+if(url.pathname==="/api/auth/google/callback"){if(request.method!=="GET")return json({ok:false,error:"Method not allowed"},405);const code=url.searchParams.get("code"),state=url.searchParams.get("state"),oauthError=url.searchParams.get("error");if(oauthError)return new Response("Google authorization was not completed.",{status:400});if(!code||!state||state.length>256)return new Response("Invalid authorization response.",{status:400});try{const pending=await env.DB.prepare("SELECT state,verifier,expires_at FROM google_oauth_states WHERE state=?1").bind(state).first();if(!pending||Date.parse(pending.expires_at)<=Date.now())return new Response("Authorization session expired. Restart from Fileit.",{status:400});await env.DB.prepare("DELETE FROM google_oauth_states WHERE state=?1").bind(state).run();const tokenResponse=await fetch("https://oauth2.googleapis.com/token",{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded"},body:new URLSearchParams({code,client_id:env.GOOGLE_CLIENT_ID,client_secret:env.GOOGLE_CLIENT_SECRET,redirect_uri:url.origin+"/api/auth/google/callback",grant_type:"authorization_code",code_verifier:pending.verifier})});const tokenData=await tokenResponse.json();if(!tokenResponse.ok||!tokenData.refresh_token)return new Response("Google authorization could not be completed. Retry consent.",{status:502});const key=await crypto.subtle.importKey("raw",decodeB64(env.GOOGLE_TOKEN_ENCRYPTION_KEY),{name:"AES-GCM"},false,["encrypt"]),iv=crypto.getRandomValues(new Uint8Array(12)),encrypted=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,new TextEncoder().encode(tokenData.refresh_token)),b64=b=>btoa(String.fromCharCode(...new Uint8Array(b)));await env.DB.prepare("INSERT INTO google_drive_credentials (id,encrypted_refresh_token,iv,created_at,updated_at) VALUES ('primary',?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(id) DO UPDATE SET encrypted_refresh_token=excluded.encrypted_refresh_token,iv=excluded.iv,updated_at=excluded.updated_at").bind(b64(encrypted),b64(iv)).run();return new Response("Google Drive authorization completed. You may return to Fileit.",{headers:{"content-type":"text/plain; charset=utf-8","cache-control":"no-store"}})}catch(e){console.error("Google OAuth callback failed",e);return new Response("Fileit could not complete Google authorization.",{status:500})}}
+if(url.pathname==="/api/auth/google/start"){if(request.method!=="POST")return json({ok:false,error:"Method not allowed"},405);if(!await ownerAllowed(request,env))return json({ok:false,error:"Unauthorized"},401);try{const stateBytes=crypto.getRandomValues(new Uint8Array(32)),verifierBytes=crypto.getRandomValues(new Uint8Array(32)),toUrl=b=>btoa(String.fromCharCode(...b)).replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/,""),state=toUrl(stateBytes),verifier=toUrl(verifierBytes),digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(verifier)),challenge=toUrl(new Uint8Array(digest));await env.DB.prepare("DELETE FROM google_oauth_states WHERE expires_at < ?1").bind(new Date().toISOString()).run();await env.DB.prepare("INSERT INTO google_oauth_states (state,verifier,expires_at) VALUES (?1,?2,?3)").bind(state,verifier,new Date(Date.now()+600000).toISOString()).run();const auth=new URL("https://accounts.google.com/o/oauth2/v2/auth");auth.search=new URLSearchParams({client_id:env.GOOGLE_CLIENT_ID,redirect_uri:url.origin+"/api/auth/google/callback",response_type:"code",scope:"https://www.googleapis.com/auth/drive.file",access_type:"offline",prompt:"consent",state,code_challenge:challenge,code_challenge_method:"S256"}).toString();return json({ok:true,authorizationUrl:auth.toString()})}catch(e){console.error("OAuth start failed",e);return json({ok:false,error:"Could not start authorization."},500)}}
+if(url.pathname==="/api/upload/start"){if(request.method!=="POST")return json({ok:false,error:"Method not allowed"},405);return uploadStart(request,env)}
+if(url.pathname.startsWith("/api/upload/chunk/")){if(request.method!=="PUT")return json({ok:false,error:"Method not allowed"},405);return uploadChunk(request,env,decodeURIComponent(url.pathname.split("/").pop()))}
+if(url.pathname==="/api/admin/submissions"){if(request.method!=="GET")return json({ok:false,error:"Method not allowed"},405);try{return await adminSubmissions(request,env)}catch(e){console.error("Admin list failed",e);return json({ok:false,error:"Could not load submissions."},500)}}
+const reviewMatch=url.pathname.match(/^\\/api\\/admin\\/submissions\\/([^/]+)\\/(approve|reject)$/);if(reviewMatch&&request.method==="POST"){try{return await reviewSubmission(request,env,decodeURIComponent(reviewMatch[1]),reviewMatch[2])}catch(e){console.error("Review failed",e);return json({ok:false,error:"Review action failed."},500)}}
+const dl=url.pathname.match(/^\\/api\\/download\\/([^/]+)$/);if(dl&&request.method==="GET")return downloadDrive(request,env,decodeURIComponent(dl[1]));
+if(url.pathname==="/api/health"){try{await env.DB.prepare("SELECT 1 AS connected").first();return json({ok:true,service:"Fileit",database:"connected",drive:"configured"})}catch{return json({ok:false,service:"Fileit",database:"unavailable"},503)}}
+if(url.pathname==="/api/files"){if(request.method!=="GET")return json({ok:false,error:"Method not allowed"},405);try{const gh=await listGitHubFiles(env),g=await gh.json(),drive=await env.DB.prepare("SELECT id,name,path,format,mime_type,size_bytes,source,created_at,updated_at FROM resources WHERE source='google_drive' AND status='approved' ORDER BY created_at DESC").all(),driveFiles=(drive.results||[]).map(f=>({id:f.id,name:f.name,path:f.path,format:f.format,mimeType:f.mime_type,size:f.size_bytes,source:"google_drive",downloadUrl:"/api/download/"+encodeURIComponent(f.id.slice(6)),updatedAt:f.updated_at})),files=[...(g.files||[]),...driveFiles];return json({ok:true,count:files.length,files,source:"github+google_drive"})}catch(e){console.error("File index failed",e);return json({ok:false,error:"Unable to load the file library right now."},502)}}
+if(url.pathname.startsWith("/api/"))return json({ok:false,error:"API route not found"},404);return env.ASSETS.fetch(request)}};
